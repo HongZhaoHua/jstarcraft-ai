@@ -1,0 +1,35 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] -----------------< com.jstarcraft:jstarcraft-ai-agent >-----------------
+[INFO] Building jstarcraft-ai-agent 1.0
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- maven-resources-plugin:2.6:resources (default-resources) @ jstarcraft-ai-agent ---
+[INFO] Using 'UTF-8' encoding to copy filtered resources.
+[INFO] Copying 1 resource
+[INFO] 
+[INFO] --- maven-compiler-plugin:3.8.0:compile (default-compile) @ jstarcraft-ai-agent ---
+[INFO] Nothing to compile - all classes are up to date
+[INFO] 
+[INFO] --- maven-resources-plugin:2.6:testResources (default-testResources) @ jstarcraft-ai-agent ---
+[INFO] Using 'UTF-8' encoding to copy filtered resources.
+[INFO] Copying 1 resource
+[INFO] 
+[INFO] --- maven-compiler-plugin:3.8.0:testCompile (default-testCompile) @ jstarcraft-ai-agent ---
+[INFO] Changes detected - recompiling the module!
+[INFO] Compiling 2 source files to D:\Works\RST\jstarcraft-ai\jstarcraft-ai-agent\target\test-classes
+[INFO] 
+[INFO] --- maven-surefire-plugin:2.12.4:test (default-test) @ jstarcraft-ai-agent ---
+[INFO] 
+[INFO] --- maven-jar-plugin:2.4:jar (default-jar) @ jstarcraft-ai-agent ---
+[INFO] Building jar: D:\Works\RST\jstarcraft-ai\jstarcraft-ai-agent\target\jstarcraft-ai-agent-1.0.jar
+[INFO] 
+[INFO] --- maven-install-plugin:2.4:install (default-install) @ jstarcraft-ai-agent ---
+[INFO] Installing D:\Works\RST\jstarcraft-ai\jstarcraft-ai-agent\target\jstarcraft-ai-agent-1.0.jar to D:\Repositories\com\jstarcraft\jstarcraft-ai-agent\1.0\jstarcraft-ai-agent-1.0.jar
+[INFO] Installing D:\Works\RST\jstarcraft-ai\jstarcraft-ai-agent\pom.xml to D:\Repositories\com\jstarcraft\jstarcraft-ai-agent\1.0\jstarcraft-ai-agent-1.0.pom
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  9.394 s
+[INFO] Finished at: 2026-11-30T23:05:41+08:00
+[INFO] ------------------------------------------------------------------------

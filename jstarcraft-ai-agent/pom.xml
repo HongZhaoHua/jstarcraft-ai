@@ -11,6 +11,23 @@
     <artifactId>jstarcraft-ai-agent</artifactId>
     <packaging>jar</packaging>
 
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.8.0</version>
+                <configuration>
+                    <source>1.8</source>
+                    <target>1.8</target>
+                    <encoding>UTF-8</encoding>
+                    <!-- @ToolVariable name 缺省回退参数名的前提 -->
+                    <parameters>true</parameters>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
     <dependencies>
         <!-- JStarCraft框架依赖 -->
         <dependency>
@@ -21,6 +38,14 @@
         <dependency>
             <groupId>com.jstarcraft</groupId>
             <artifactId>jstarcraft-core-codec</artifactId>
+        </dependency>
+
+        <!-- 代码生成依赖 -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <version>1.18.22</version>
+            <scope>provided</scope>
         </dependency>
 
         <dependency>
@@ -79,8 +104,6 @@
             <artifactId>nd4j-native-platform</artifactId>
             <scope>test</scope>
         </dependency>
-
-        <!-- <dependency> <groupId>org.nd4j</groupId> <artifactId>nd4j-cuda-9.2-platform</artifactId> <scope>test</scope> </dependency> -->
 
         <dependency>
             <groupId>org.apache.hadoop</groupId>
