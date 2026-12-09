@@ -12,15 +12,21 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Map.Entry;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.annotation.AnnotationUtils;
 import org.springframework.util.ClassUtils;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.NullNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jstarcraft.ai.agent.api.AgentContext;
 import com.jstarcraft.ai.agent.api.AgentMemory;
 import com.jstarcraft.ai.agent.api.message.LlmMessage;
@@ -90,8 +96,7 @@ public class ToolInvoker {
     /** 嵌套对象推导深度上限(沿用追记三 Mode 2 决策,防自引用循环) */
     private static final int MAX_SCHEMA_DEPTH = 2;
 
-    private ToolInvoker(String name, String description, String inputSchema, Type type, String argumentName, String outputSchema,
-            Object target, Method method, List<ToolParameter> parameters) {
+    private ToolInvoker(String name, String description, String inputSchema, Type type, String argumentName, String outputSchema, Object target, Method method, List<ToolParameter> parameters) {
         this.name = name;
         this.description = description;
         this.inputSchema = inputSchema;
@@ -126,7 +131,8 @@ public class ToolInvoker {
 
         String name = StringUtility.isBlank(command.name()) ? method.getName() : command.name();
 
-        // 绑定分析:参数级 @ToolVariable → LLM 变量(模型填);无注解 → 上下文注入(按类型:AgentContext/AgentMemory)
+        // 绑定分析:参数级 @ToolVariable → LLM 变量(模型填);无注解 →
+        // 上下文注入(按类型:AgentContext/AgentMemory)
         ArrayList<ToolParameter> parameters = new ArrayList<>();
         Parameter[] methodParameters = method.getParameters();
         Type[] genericTypes = method.getGenericParameterTypes();
@@ -148,17 +154,17 @@ public class ToolInvoker {
         }
         Type type;
         String argumentName;
-        if (llmVariables.size() == 1 && !llmVariables.get(0).isSimpleType()) {
+        if (llmVariables.size() == 1 && !llmVariables.get(0).isSimple()) {
             ToolParameter payload = llmVariables.get(0);
             type = payload.getType();
             argumentName = payload.getName();
-            // 嵌套复合类型校验:数组/对象 POJO/带泛型 Map/带泛型 Collection/Set/List——原始 Map/Collection/Set/List 必须带泛型信息
+            // 嵌套复合类型校验:数组/对象 POJO/带泛型 Map/带泛型 Collection/Set/List——原始
+            // Map/Collection/Set/List 必须带泛型信息
             Class<?> payloadRaw = TypeUtility.getRawType(type, Object.class);
             if ((Map.class.isAssignableFrom(payloadRaw) || Collection.class.isAssignableFrom(payloadRaw)) && !(type instanceof ParameterizedType)) {
-                throw new IllegalStateException(
-                        StringUtility.format("工具{}的载荷类型{}必须带泛型信息(如 Map<String,Object>/List<String>)。", name, payloadRaw.getSimpleName()));
+                throw new IllegalStateException(StringUtility.format("工具{}的载荷类型{}必须带泛型信息(如 Map<String,Object>/List<String>)。", name, payloadRaw.getSimpleName()));
             }
-        } else if (llmVariables.stream().allMatch(ToolParameter::isSimpleType)) {
+        } else if (llmVariables.stream().allMatch(ToolParameter::isSimple)) {
             type = HashMap.class;
             argumentName = null;
         } else {
@@ -221,10 +227,12 @@ public class ToolInvoker {
     }
 
     /**
-     * 按Type解析LLM参数为统一Map形态（扁平=键值对；嵌套=载荷POJO/Map挂到载荷参数名；历史回放同源使用）
+     * 按Type解析LLM参数为统一Map形态（扁平=键值对；嵌套=载荷POJO/Map挂到载荷参数名；解析前先清洗对象字段与数组元素中的缺席字面量）
      */
     public HashMap<String, Object> parse(String arguments) {
-        Object model = JsonUtility.string2Object(arguments == null || arguments.isEmpty() ? "{}" : arguments, type);
+        JsonNode node = JsonUtility.string2Json(StringUtility.isBlank(arguments) ? "{}" : arguments);
+        normalizeAbsentLiterals(node);
+        Object model = JsonUtility.convert(node, type);
         HashMap<String, Object> map = new HashMap<>();
         if (model instanceof Map) {
             // Map 载荷(带泛型 Map/扁平 HashMap):键值并入
@@ -238,6 +246,34 @@ public class ToolInvoker {
             map.put(argumentName, model);
         }
         return map;
+    }
+
+    /**
+     * 递归清洗 LLM 在对象字段值与数组元素里给出的缺席字面量("null"/"undefined"),让扁平参数与嵌套载荷同源归一
+     */
+    private static void normalizeAbsentLiterals(JsonNode node) {
+        if (node instanceof ObjectNode) {
+            Iterator<Entry<String, JsonNode>> fields = ((ObjectNode) node).fields();
+            while (fields.hasNext()) {
+                Entry<String, JsonNode> entry = fields.next();
+                JsonNode value = entry.getValue();
+                if (value.isTextual() && ToolParameter.isNull(value.asText())) {
+                    entry.setValue(NullNode.getInstance());
+                } else if (value.isContainerNode()) {
+                    normalizeAbsentLiterals(value);
+                }
+            }
+        } else if (node instanceof ArrayNode) {
+            ArrayNode array = (ArrayNode) node;
+            for (int index = 0; index < array.size(); index++) {
+                JsonNode element = array.get(index);
+                if (element.isTextual() && ToolParameter.isNull(element.asText())) {
+                    array.set(index, NullNode.getInstance());
+                } else if (element.isContainerNode()) {
+                    normalizeAbsentLiterals(element);
+                }
+            }
+        }
     }
 
     /**
@@ -284,9 +320,9 @@ public class ToolInvoker {
     }
 
     /**
-     * 工具入参 Schema(与 parse 的反序列化对齐——LLM 参数顶层结构 = 载荷 Type 顶层结构):
-     * 嵌套模式 = 载荷 Schema 直接作为 inputSchema(LLM 参数即载荷字段平铺,不包载荷参数名外壳);
-     * 扁平模式 = {type:object, properties:简单参数键值对}。
+     * 工具入参 Schema(与 parse 的反序列化对齐——LLM 参数顶层结构 = 载荷 Type 顶层结构): 嵌套模式 = 载荷 Schema
+     * 直接作为 inputSchema(LLM 参数即载荷字段平铺,不包载荷参数名外壳); 扁平模式 = {type:object,
+     * properties:简单参数键值对}。
      */
     private static String inputSchema(ArrayList<ToolParameter> variables, Type type) {
         if (HashMap.class != type) {
@@ -313,18 +349,19 @@ public class ToolInvoker {
     }
 
     /**
-     * 工具出参 Schema(方法返回类型反射推导:AgentData 信封→status/description/data 载荷递归,泛型实参绑定;MCP 面预留——chat 协议无承载位)
+     * 工具出参 Schema(方法返回类型反射推导:AgentData 信封→status/description/data 载荷递归,泛型实参绑定;MCP
+     * 面预留——chat 协议无承载位)
      */
     private static String outputSchema(Type returnType) {
         return JsonUtility.object2String(deriveSchema(StringUtility.EMPTY, returnType, 0, Collections.emptyMap()));
     }
 
     /** 运行时绑定:LLM参数按名取值转换,上下文注入参数按类型解析(AgentContext→本尊,AgentMemory→记忆) */
-    private static Object[] bind(List<ToolParameter> parameters, Map<String, Object> args, AgentContext<?> context) {
+    private static Object[] bind(List<ToolParameter> parameters, Map<String, Object> arguments, AgentContext<?> context) {
         Object[] methodArgs = new Object[parameters.size()];
         for (ToolParameter parameter : parameters) {
             if (parameter.isVariable()) {
-                methodArgs[parameter.getIndex()] = parameter.convert(args.get(parameter.getName()));
+                methodArgs[parameter.getIndex()] = parameter.convertValue(arguments.get(parameter.getName()));
                 continue;
             }
             Class<?> raw = parameter.rawType();

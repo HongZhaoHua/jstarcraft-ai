@@ -1,5 +1,6 @@
 package com.jstarcraft.ai.agent.api.tool;
 
+import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
@@ -13,8 +14,8 @@ import com.jstarcraft.core.utility.ClassUtility;
 import com.jstarcraft.core.utility.StringUtility;
 
 /**
- * 工具参数绑定(参数/字段级 @ToolVariable 的元数据——SMELL-018 最小必要:
- * 仅持 index/name/genericType/variable 四项,类型解析与有效性判定由 rawType/variable 派生,不另存字段)
+ * 工具参数绑定(参数/字段级 @ToolVariable 的元数据——SMELL-018 最小必要: 仅持
+ * index/name/genericType/variable 四项,类型解析与有效性判定由 rawType/variable 派生,不另存字段)
  *
  * @author Birdy
  *
@@ -41,11 +42,19 @@ public class ToolParameter {
     }
 
     /**
-     * 方法参数入口(内部读参数级 @ToolVariable:有→LLM 变量,无→上下文注入)
+     * 方法参数入口(内部读参数级 @ToolVariable:有→LLM 变量,无→上下文注入;未显式指定 name 且编译产物缺参数名元数据时
+     * fail-fast)
      */
     public static ToolParameter of(int index, Parameter parameter, Type type) {
         ToolVariable variable = AnnotationUtils.findAnnotation(parameter, ToolVariable.class);
-        String name = variable == null || variable.name().isEmpty() ? parameter.getName() : variable.name();
+        String name = explicitName(variable);
+        if (name == null) {
+            if (variable != null && !parameter.isNamePresent()) {
+                Executable method = parameter.getDeclaringExecutable();
+                throw new IllegalStateException(StringUtility.format("方法{}.{}的第{}个参数标注了@ToolVariable但未显式指定name,且编译产物缺少参数名元数据(入参名退化为{}):请开启-parameters编译选项(Eclipse为“Store information about method parameters”),或显式指定@ToolVariable的name。", method.getDeclaringClass().getSimpleName(), method.getName(), index + 1, parameter.getName()));
+            }
+            name = parameter.getName();
+        }
         return new ToolParameter(index, name, type, variable);
     }
 
@@ -54,8 +63,15 @@ public class ToolParameter {
      */
     public static ToolParameter ofField(Field field) {
         ToolVariable variable = field.getAnnotation(ToolVariable.class);
-        String name = variable == null || variable.name().isEmpty() ? field.getName() : variable.name();
-        return new ToolParameter(-1, name, field.getGenericType(), variable);
+        String name = explicitName(variable);
+        return new ToolParameter(-1, name == null ? field.getName() : name, field.getGenericType(), variable);
+    }
+
+    /**
+     * @ToolVariable 显式指定的变量名(未标注或未指定时为 null)
+     */
+    private static String explicitName(ToolVariable variable) {
+        return variable != null && !StringUtility.isBlank(variable.name()) ? variable.name() : null;
     }
 
     public int getIndex() {
@@ -88,16 +104,29 @@ public class ToolParameter {
     /**
      * 简单类型判定(基础判定复用 ClassUtility;String/enum/Number 宽判为业务语义)
      */
-    public boolean isSimpleType() {
+    public boolean isSimple() {
         Class<?> raw = rawType();
         return ClassUtility.isPrimitiveOrWrapper(raw) || Number.class.isAssignableFrom(raw) || String.class == raw || raw.isEnum();
     }
 
     /**
-     * LLM 值 → 参数类型转换(委托 ConversionUtility:数值互转/枚举/泛型感知 JSON 转换)
+     * LLM 值 → 参数类型转换(缺席字面量先归一为 null;枚举入参空白视同缺席,非法取值给可自我纠正提示;其余委托 ConversionUtility)
      */
-    public Object convert(Object value) {
+    public Object convertValue(Object value) {
+        value = isNull(value) ? null : value;
         return ConversionUtility.convert(value, type);
+    }
+
+    /**
+     * 是否 LLM 表达"缺席"的字符串字面量(null/undefined,忽略大小写与首尾空白):字符串型参数收到 "null"
+     * 时若原样透传会被当成真实取值
+     */
+    static boolean isNull(Object value) {
+        if (!(value instanceof CharSequence)) {
+            return false;
+        }
+        String text = value.toString().trim();
+        return text.equalsIgnoreCase("null") || text.equalsIgnoreCase("undefined");
     }
 
     /**

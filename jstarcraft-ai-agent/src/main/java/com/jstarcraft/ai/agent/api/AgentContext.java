@@ -88,7 +88,7 @@ public class AgentContext<T extends AgentMemory> {
      * 激活指定技能(内置技能选择工具:先校验存在与指令齐备,再写激活态)
      */
     @ToolCommand(name = ACTIVATE_SKILL, description = "装载技能目录中的某项技能,获得其完整指令与工具集;切换任务时再次调用即可切换技能")
-    public void activateSkill(@ToolVariable(description = "技能名称,必须来自技能目录") String name) {
+    public void activateSkill(@ToolVariable(name = "name", description = "技能名称,必须来自技能目录", required = true) String name) {
         AgentSkill skill = this.skills.get(name);
         if (skill == null) {
             throw new IllegalStateException("未找到技能\"" + name + "\"。");

@@ -32,4 +32,14 @@ public interface AgentBrain {
      */
     LlmMessage think(AgentContext<?> context, List<LlmMessage> messages, int roundLimit);
 
+    /**
+     * 注册思考过程监听器
+     */
+    void addListener(AgentBrainListener listener);
+
+    /**
+     * 注销思考过程监听器
+     */
+    void removeListener(AgentBrainListener listener);
+
 }

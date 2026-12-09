@@ -4,6 +4,11 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.jstarcraft.ai.agent.api.message.LlmMessage;
 import com.jstarcraft.ai.agent.api.message.LlmToolCall;
@@ -24,11 +29,42 @@ import com.jstarcraft.core.utility.StringUtility;
  */
 public abstract class AbstractAgentBrain implements AgentBrain {
 
+    private static final Logger logger = LoggerFactory.getLogger(AbstractAgentBrain.class);
+
     /** 默认思考轮次限制 */
     private final int rounds;
 
+    /** 思考过程监听器列表 */
+    private final CopyOnWriteArrayList<AgentBrainListener> listeners = new CopyOnWriteArrayList<>();
+
     protected AbstractAgentBrain(int rounds) {
         this.rounds = rounds;
+    }
+
+    @Override
+    public void addListener(AgentBrainListener listener) {
+        if (listener != null) {
+            this.listeners.addIfAbsent(listener);
+        }
+    }
+
+    @Override
+    public void removeListener(AgentBrainListener listener) {
+        if (listener != null) {
+            this.listeners.remove(listener);
+        }
+    }
+
+    private void notifyListeners(Consumer<AgentBrainListener> callback) {
+        for (AgentBrainListener listener : this.listeners) {
+            try {
+                callback.accept(listener);
+            } catch (Throwable throwable) {
+                if (logger.isWarnEnabled()) {
+                    logger.warn(StringUtility.format("智能体大脑监听器执行异常:{}", throwable.getMessage()));
+                }
+            }
+        }
     }
 
     /**
@@ -69,20 +105,33 @@ public abstract class AbstractAgentBrain implements AgentBrain {
 
     @Override
     public LlmMessage think(AgentContext<?> context, List<LlmMessage> messages, int rounds) {
+        this.notifyListeners(listener -> listener.onBegin(context, messages, rounds));
         ArrayList<LlmMessage> working = new ArrayList<>(messages.size() + 1);
         working.add(context.buildSystemMessage());
         working.addAll(messages);
-        for (int round = 0; round < rounds; ++round) {
-            LlmMessage reply = reason(working, context.getTools().values());
-            ArrayList<LlmToolCall> toolCalls = reply.getToolCalls();
-            if (toolCalls == null || toolCalls.isEmpty()) {
-                return reply;
+        for (int round = 0; round < rounds; round++) {
+            int current = round + 1;
+            try {
+                LlmMessage reason = reason(working, context.getTools().values());
+                this.notifyListeners(listener -> listener.onReason(current, context, working, reason));
+                ArrayList<LlmToolCall> calls = reason.getToolCalls();
+                if (calls == null || calls.isEmpty()) {
+                    this.notifyListeners(listener -> listener.onEnd(current, context, reason));
+                    return reason;
+                }
+                working.add(reason);
+                List<LlmMessage> actions = action(context, calls);
+                this.notifyListeners(listener -> listener.onAction(current, context, calls, actions));
+                working.addAll(actions);
+                working.set(0, context.buildSystemMessage());
+            } catch (Throwable throwable) {
+                this.notifyListeners(listener -> listener.onException(current, context, throwable));
+                throw throwable;
             }
-            working.add(reply);
-            working.addAll(action(context, toolCalls));
-            working.set(0, context.buildSystemMessage());
         }
-        throw new AgentBrainException(StringUtility.format("思考轮次超过限制{},模型仍未产出最终回复", rounds));
+        AgentBrainException exception = new AgentBrainException(StringUtility.format("思考轮次超过限制{},模型仍未产出最终回复", rounds));
+        this.notifyListeners(listener -> listener.onException(rounds, context, exception));
+        throw exception;
     }
 
 }
