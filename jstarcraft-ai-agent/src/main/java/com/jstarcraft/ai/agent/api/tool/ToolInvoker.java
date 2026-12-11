@@ -14,7 +14,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 
@@ -48,14 +47,14 @@ import com.jstarcraft.core.utility.StringUtility;
  * 参数契约双件套：inputSchema 给 LLM 广播参数契约（递归推导:标量→类型;枚举→string+值;
  *   POJO→properties 按字段 @ToolVariable;集合→items;Map→object+additionalProperties;深度上限 2）,
  *   type 给 JsonUtility 解析 LLM 参数——
- *   扁平模式（原始多参） type=HashMap<String,Object>，LLM参数即键值对；
+ *   扁平模式（原始多参） type=HashMap<String,Object>，LLM参数即键值对，parse 再按键名对应的变量把值转成声明类型；
  *   嵌套模式（复杂单参） type=载荷泛型Type（数组/POJO/带泛型Map/带泛型Collection/Set/List，
  *   原始 Map/Collection/Set/List 必须带泛型信息否则构建失败），LLM参数整体反序列化为载荷；
- *   不符合任意模式在构建期抛异常 fast-fail。
+ *   参数名重复或不符合任意模式的,在构建期抛异常 fast-fail。
  * outputSchema 给 MCP 面预留广播（方法返回类型反射推导:返回载荷递归,泛型实参绑定；
  *   chat 协议无承载位,暂不广播）。
  * execute(toolId, arguments, context)：Type解析LLM参数 + 上下文按类型注入(AgentContext→本尊,AgentMemory→记忆) → 反射调用收口 LlmMessage；
- * parse(arguments)：同源解析为统一Map形态（历史回放用）。
+ * parse(arguments)：同源解析为统一Map形态（扁平=键值对且值已是声明类型；嵌套=载荷；历史回放用）。
  * execute永不抛出：内部catch Throwable转为工具消息。
  * </pre>
  *
@@ -90,13 +89,13 @@ public class ToolInvoker {
     /** 目标方法 */
     private final Method method;
 
-    /** 参数绑定集(LLM 变量 + 上下文注入参数,按方法参数序) */
-    private final List<ToolParameter> parameters;
+    /** 参数绑定集(LLM 变量 + 上下文注入参数,按参数名索引) */
+    private final Map<String, ToolParameter> parameters;
 
     /** 嵌套对象推导深度上限(沿用追记三 Mode 2 决策,防自引用循环) */
     private static final int MAX_SCHEMA_DEPTH = 2;
 
-    private ToolInvoker(String name, String description, String inputSchema, Type type, String argumentName, String outputSchema, Object target, Method method, List<ToolParameter> parameters) {
+    private ToolInvoker(String name, String description, String inputSchema, Type type, String argumentName, String outputSchema, Object target, Method method, Map<String, ToolParameter> parameters) {
         this.name = name;
         this.description = description;
         this.inputSchema = inputSchema;
@@ -133,18 +132,21 @@ public class ToolInvoker {
 
         // 绑定分析:参数级 @ToolVariable → LLM 变量(模型填);无注解 →
         // 上下文注入(按类型:AgentContext/AgentMemory)
-        ArrayList<ToolParameter> parameters = new ArrayList<>();
+        LinkedHashMap<String, ToolParameter> parameters = new LinkedHashMap<>();
         Parameter[] methodParameters = method.getParameters();
         Type[] genericTypes = method.getGenericParameterTypes();
         for (int index = 0; index < methodParameters.length; index++) {
             ToolParameter parameter = ToolParameter.of(index, methodParameters[index], genericTypes[index]);
+            if (parameters.put(parameter.getName(), parameter) != null) {
+                // 参数按名索引,重名会让后一个覆盖前一个,实参数组填不满
+                throw new IllegalStateException(StringUtility.format("工具{}的参数名{}重复,构建失败。", name, parameter.getName()));
+            }
             if (!parameter.isVariable()) {
                 Class<?> raw = parameter.rawType();
                 if (!AgentContext.class.isAssignableFrom(raw) && !AgentMemory.class.isAssignableFrom(raw)) {
                     throw new IllegalStateException(StringUtility.format("工具{}的上下文注入参数{}类型{}不受支持,须为AgentContext或AgentMemory。", name, parameter.getName(), raw.getSimpleName()));
                 }
             }
-            parameters.add(parameter);
         }
 
         // 模式判定:全部简单类型→扁平(HashMap);恰一复杂类型→嵌套(载荷泛型Type);其余 fail-fast
@@ -227,25 +229,36 @@ public class ToolInvoker {
     }
 
     /**
-     * 按Type解析LLM参数为统一Map形态（扁平=键值对；嵌套=载荷POJO/Map挂到载荷参数名；解析前先清洗对象字段与数组元素中的缺席字面量）
+     * 按Type解析LLM参数为统一Map形态（扁平=键值对，值经同名ToolParameter转成声明类型；嵌套=载荷POJO/Map挂到载荷参数名；解析前先清洗对象字段与数组元素中的缺席字面量）
      */
-    public HashMap<String, Object> parse(String arguments) {
-        JsonNode node = JsonUtility.string2Json(StringUtility.isBlank(arguments) ? "{}" : arguments);
+    public HashMap<String, Object> parse(String json) {
+        JsonNode node = JsonUtility.string2Json(StringUtility.isBlank(json) ? "{}" : json);
         normalizeAbsentLiterals(node);
         Object model = JsonUtility.convert(node, type);
-        HashMap<String, Object> map = new HashMap<>();
+        HashMap<String, Object> arguments = new HashMap<>();
         if (model instanceof Map) {
-            // Map 载荷(带泛型 Map/扁平 HashMap):键值并入
-            map.putAll((Map<String, Object>) model);
             if (HashMap.class != type) {
                 // 带泛型 Map 载荷:整表同时挂到载荷参数名,供绑定按名取用
-                map.put(argumentName, model);
+                arguments.put(argumentName, model);
+            } else {
+                // Map 载荷(带泛型 Map/扁平 HashMap):键值并入
+                arguments.putAll((Map<String, Object>) model);
             }
         } else {
             // POJO 载荷:整体挂到载荷参数名
-            map.put(argumentName, model);
+            arguments.put(argumentName, model);
         }
-        return map;
+        if (HashMap.class == type) {
+            // 扁平模式:Type 只有 HashMap,解析不出各参数的声明类型(100 是 Integer 而参数要 Long,枚举名是 String),
+            // 按键名查出变量再转换;没有对应变量的键原样保留,绑定不会取用
+            for (Entry<String, Object> entry : arguments.entrySet()) {
+                ToolParameter parameter = parameters.get(entry.getKey());
+                if (parameter != null && parameter.isVariable()) {
+                    entry.setValue(parameter.convertValue(entry.getValue()));
+                }
+            }
+        }
+        return arguments;
     }
 
     /**
@@ -279,10 +292,10 @@ public class ToolInvoker {
     /**
      * 执行工具（Type解析LLM参数 → 按类型注入上下文 → 反射调用 → 统一收口为 LlmMessage）
      */
-    public LlmMessage execute(AgentContext<?> context, String id, String arguments) {
+    public LlmMessage execute(AgentContext<?> context, String id, String json) {
         try {
-            Map<String, Object> args = parse(arguments);
-            Object[] methodArgs = bind(parameters, args, context);
+            Map<String, Object> arguments = parse(json);
+            Object[] methodArgs = bind(parameters, arguments, context);
             // invoke走代理壳:目标类method在代理实例上虚分派进拦截器,@Transactional等增强不失效(契约见valueOf,禁止剥壳传入)
             Object result = method.invoke(target, methodArgs);
             if (result == null) {
@@ -309,9 +322,9 @@ public class ToolInvoker {
     }
 
     /** LLM 变量过滤(上下文注入参数对 LLM 隐身) */
-    private static ArrayList<ToolParameter> llmVariables(List<ToolParameter> parameters) {
+    private static ArrayList<ToolParameter> llmVariables(Map<String, ToolParameter> parameters) {
         ArrayList<ToolParameter> llmVariables = new ArrayList<>();
-        for (ToolParameter parameter : parameters) {
+        for (ToolParameter parameter : parameters.values()) {
             if (parameter.isVariable()) {
                 llmVariables.add(parameter);
             }
@@ -356,12 +369,12 @@ public class ToolInvoker {
         return JsonUtility.object2String(deriveSchema(StringUtility.EMPTY, returnType, 0, Collections.emptyMap()));
     }
 
-    /** 运行时绑定:LLM参数按名取值转换,上下文注入参数按类型解析(AgentContext→本尊,AgentMemory→记忆) */
-    private static Object[] bind(List<ToolParameter> parameters, Map<String, Object> arguments, AgentContext<?> context) {
+    /** 运行时绑定:LLM参数按名取值,上下文注入参数按类型解析(AgentContext→本尊,AgentMemory→记忆) */
+    private static Object[] bind(Map<String, ToolParameter> parameters, Map<String, Object> arguments, AgentContext<?> context) {
         Object[] methodArgs = new Object[parameters.size()];
-        for (ToolParameter parameter : parameters) {
+        for (ToolParameter parameter : parameters.values()) {
             if (parameter.isVariable()) {
-                methodArgs[parameter.getIndex()] = parameter.convertValue(arguments.get(parameter.getName()));
+                methodArgs[parameter.getIndex()] = arguments.get(parameter.getName());
                 continue;
             }
             Class<?> raw = parameter.rawType();

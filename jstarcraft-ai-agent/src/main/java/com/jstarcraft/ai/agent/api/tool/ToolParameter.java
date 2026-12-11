@@ -110,7 +110,8 @@ public class ToolParameter {
     }
 
     /**
-     * LLM 值 → 参数类型转换(缺席字面量先归一为 null;枚举入参空白视同缺席,非法取值给可自我纠正提示;其余委托 ConversionUtility)
+     * LLM 值 → 参数类型转换(缺席字面量先归一为 null,其余委托 ConversionUtility;转换不了的取值不做兜底,直接抛出,
+     * 由 ToolInvoker.execute 转成工具消息回给模型。枚举入参的空白与非法取值同样如此,不视同缺席,也不另给纠正指引)
      */
     public Object convertValue(Object value) {
         value = isNull(value) ? null : value;
