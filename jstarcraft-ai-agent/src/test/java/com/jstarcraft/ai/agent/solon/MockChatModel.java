@@ -75,6 +75,13 @@ public class MockChatModel extends ChatModel {
     }
 
     /**
+     * 带用量的纯文本脚本回复
+     */
+    public static ChatResponse ofReply(String text, AiUsage usage) {
+        return new Reply(new AssistantMessage(text), null, usage);
+    }
+
+    /**
      * 带工具调用的脚本回复
      */
     public static ChatResponse ofToolCalls(String text, ToolCall... toolCalls) {
@@ -215,9 +222,17 @@ public class MockChatModel extends ChatModel {
         /** 错误(正常回复时为 null) */
         private final ChatException error;
 
+        /** 用量(服务方没有返回用量时为 null) */
+        private final AiUsage usage;
+
         Reply(AssistantMessage message, ChatException error) {
+            this(message, error, null);
+        }
+
+        Reply(AssistantMessage message, ChatException error, AiUsage usage) {
             this.message = message;
             this.error = error;
+            this.usage = usage;
         }
 
         @Override
@@ -297,7 +312,7 @@ public class MockChatModel extends ChatModel {
 
         @Override
         public AiUsage getUsage() {
-            return null;
+            return usage;
         }
 
         @Override

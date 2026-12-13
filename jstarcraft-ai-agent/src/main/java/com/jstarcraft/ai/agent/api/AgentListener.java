@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.jstarcraft.ai.agent.api.message.LlmMessage;
 import com.jstarcraft.ai.agent.api.message.LlmToolCall;
+import com.jstarcraft.ai.agent.api.message.LlmUsage;
 
 /**
  * 智能体大脑思考过程监听器
@@ -16,7 +17,7 @@ import com.jstarcraft.ai.agent.api.message.LlmToolCall;
  * @author Birdy
  *
  */
-public interface AgentBrainListener {
+public interface AgentListener {
 
     /**
      * 思考开始
@@ -35,8 +36,9 @@ public interface AgentBrainListener {
      * @param context 智能体上下文
      * @param working 本轮送入模型的完整消息列表(含系统消息)
      * @param reply   模型本轮返回消息
+     * @param usage   本轮模型调用的用量(服务方没有返回用量时为 null)
      */
-    default void onReason(int round, AgentContext<?> context, List<LlmMessage> working, LlmMessage reply) {
+    default void onReason(int round, AgentContext<?> context, List<LlmMessage> working, LlmMessage reply, LlmUsage usage) {
     }
 
     /**

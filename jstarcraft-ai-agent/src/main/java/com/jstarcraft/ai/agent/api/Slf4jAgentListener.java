@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 
 import com.jstarcraft.ai.agent.api.message.LlmMessage;
 import com.jstarcraft.ai.agent.api.message.LlmToolCall;
+import com.jstarcraft.ai.agent.api.message.LlmUsage;
 import com.jstarcraft.core.utility.StringUtility;
 
 /**
@@ -20,15 +21,15 @@ import com.jstarcraft.core.utility.StringUtility;
  * @author Birdy
  *
  */
-public class LoggingAgentBrainListener implements AgentBrainListener {
+public class Slf4jAgentListener implements AgentListener {
 
     private final Logger logger;
 
-    public LoggingAgentBrainListener() {
-        this(LoggerFactory.getLogger(LoggingAgentBrainListener.class));
+    public Slf4jAgentListener() {
+        this(LoggerFactory.getLogger(Slf4jAgentListener.class));
     }
 
-    public LoggingAgentBrainListener(Logger logger) {
+    public Slf4jAgentListener(Logger logger) {
         this.logger = logger;
     }
 
@@ -40,7 +41,7 @@ public class LoggingAgentBrainListener implements AgentBrainListener {
     }
 
     @Override
-    public void onReason(int round, AgentContext<?> context, List<LlmMessage> working, LlmMessage reply) {
+    public void onReason(int round, AgentContext<?> context, List<LlmMessage> working, LlmMessage reply, LlmUsage usage) {
         if (!this.logger.isInfoEnabled()) {
             return;
         }
@@ -53,9 +54,9 @@ public class LoggingAgentBrainListener implements AgentBrainListener {
                 }
                 names.append(call.getName()).append("(").append(call.getArguments()).append(")");
             }
-            this.logger.info(StringUtility.format("智能体第{}轮推理:文本={},工具调用=[{}]", round, reply.getText(), names));
+            this.logger.info(StringUtility.format("智能体第{}轮推理:文本={},工具调用=[{}],用量={}", round, reply.getText(), names, usage));
         } else {
-            this.logger.info(StringUtility.format("智能体第{}轮推理(最终回复):{}", round, reply == null ? null : reply.getText()));
+            this.logger.info(StringUtility.format("智能体第{}轮推理(最终回复):{},用量={}", round, reply == null ? null : reply.getText(), usage));
         }
     }
 

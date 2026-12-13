@@ -8,6 +8,7 @@ import java.util.List;
 import org.hamcrest.CoreMatchers;
 import org.junit.Assert;
 import org.junit.Test;
+import org.noear.solon.ai.AiUsage;
 import org.noear.solon.ai.chat.ChatException;
 import org.noear.solon.ai.chat.ChatOptions;
 import org.noear.solon.ai.chat.ChatRole;
@@ -28,11 +29,13 @@ import com.jstarcraft.ai.agent.api.message.LlmContentType;
 import com.jstarcraft.ai.agent.api.message.LlmMessage;
 import com.jstarcraft.ai.agent.api.message.LlmRole;
 import com.jstarcraft.ai.agent.api.message.LlmToolCall;
+import com.jstarcraft.ai.agent.api.message.LlmUsage;
 import com.jstarcraft.ai.agent.api.tool.MockToolModule;
 import com.jstarcraft.ai.agent.api.tool.ToolInvoker;
+import com.jstarcraft.core.utility.KeyValue;
 
 /**
- * {@link SolonAgentBrain} 单元测试(推理阶段的消息与工具双向翻译、异常包装)
+ * {@link SolonAgentBrain} 单元测试(推理阶段的消息与工具双向翻译、用量翻译、异常包装)
  *
  * @author Birdy
  *
@@ -45,7 +48,9 @@ public class SolonAgentBrainTestCase {
 
     @Test
     public void testReason() {
-        MockChatModel model = new MockChatModel(MockChatModel.ofReply("ok"), MockChatModel.ofToolCalls("先激活技能", new ToolCall(null, "call-1", "activate_skill", "{\"name\":\"demo\"}", null)), MockChatModel.ofReply("最终答案"));
+        // 第 1 次回复带用量,四个数各不相同;后两次没有用量
+        AiUsage aiUsage = AiUsage.builder().promptTokens(80).thinkTokens(5).completionTokens(20).totalTokens(100).cacheReadInputTokens(64).build();
+        MockChatModel model = new MockChatModel(MockChatModel.ofReply("ok", aiUsage), MockChatModel.ofToolCalls("先激活技能", new ToolCall(null, "call-1", "activate_skill", "{\"name\":\"demo\"}", null)), MockChatModel.ofReply("最终答案"));
         SolonAgentBrain brain = createBrain(model);
         ToolInvoker echo = ToolInvoker.scan(Collections.singletonList(new MockToolModule())).get("echo");
         ArrayList<LlmContentBlock> blocks = new ArrayList<>();
@@ -62,7 +67,7 @@ public class SolonAgentBrainTestCase {
         messages.add(LlmMessage.ofAssistant("调用工具", null, calls));
         messages.add(LlmMessage.ofTool("echo:你好", "call-1"));
 
-        brain.reason(messages, Collections.singletonList(echo));
+        KeyValue<LlmMessage, LlmUsage> first = brain.reason(messages, Collections.singletonList(echo));
 
         List<ChatMessage> prompt = model.getPrompt(0);
         Assert.assertThat("消息应逐条翻译,不增不减", prompt.size(), CoreMatchers.equalTo(5));
@@ -97,7 +102,14 @@ public class SolonAgentBrainTestCase {
         Assert.assertThat("广播的描述应取自 ToolInvoker", broadcast.description(), CoreMatchers.equalTo(echo.getDescription()));
         Assert.assertThat("广播的入参 Schema 应取自 ToolInvoker", broadcast.inputSchema(), CoreMatchers.equalTo(echo.getInputSchema()));
 
-        LlmMessage toolCalls = brain.reason(Collections.singletonList(LlmMessage.ofUser("hi", null)), Collections.emptyList());
+        // 用量按框架给的原值翻译:输入、输出、全部、缓存命中各不相同,参数传反顺序会在这里暴露
+        LlmUsage usage = first.getValue();
+        Assert.assertThat("全部Tokens应取总token", usage.getTotalTokens(), CoreMatchers.equalTo(100L));
+        Assert.assertThat("输出Tokens应取完成token", usage.getOutputTokens(), CoreMatchers.equalTo(20L));
+        Assert.assertThat("输入Tokens应取提示词token", usage.getInputTokens(), CoreMatchers.equalTo(80L));
+        Assert.assertThat("缓存命中总量应取缓存读取token", usage.getCacheTokens(), CoreMatchers.equalTo(64L));
+
+        LlmMessage toolCalls = brain.reason(Collections.singletonList(LlmMessage.ofUser("hi", null)), Collections.emptyList()).getKey();
         Assert.assertThat("回复的角色", toolCalls.getRole(), CoreMatchers.equalTo(LlmRole.ASSISTANT));
         Assert.assertThat("回复的文本", toolCalls.getText(), CoreMatchers.equalTo("先激活技能"));
         Assert.assertThat("模型发起的工具调用数量", toolCalls.getToolCalls().size(), CoreMatchers.equalTo(1));
@@ -106,9 +118,10 @@ public class SolonAgentBrainTestCase {
         Assert.assertThat("工具名称", call.getName(), CoreMatchers.equalTo("activate_skill"));
         Assert.assertThat("工具参数原文", call.getArguments(), CoreMatchers.equalTo("{\"name\":\"demo\"}"));
 
-        LlmMessage text = brain.reason(Collections.singletonList(LlmMessage.ofUser("hi", null)), Collections.emptyList());
-        Assert.assertThat("纯文本回复的文本", text.getText(), CoreMatchers.equalTo("最终答案"));
-        Assert.assertNull("纯文本回复不应带工具调用", text.getToolCalls());
+        KeyValue<LlmMessage, LlmUsage> third = brain.reason(Collections.singletonList(LlmMessage.ofUser("hi", null)), Collections.emptyList());
+        Assert.assertThat("纯文本回复的文本", third.getKey().getText(), CoreMatchers.equalTo("最终答案"));
+        Assert.assertNull("纯文本回复不应带工具调用", third.getKey().getToolCalls());
+        Assert.assertNull("服务方没有返回用量时应为 null,不补成 0", third.getValue());
     }
 
     @Test

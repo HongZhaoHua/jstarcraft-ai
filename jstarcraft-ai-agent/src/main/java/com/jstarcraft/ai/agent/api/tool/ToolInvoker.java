@@ -47,7 +47,8 @@ import com.jstarcraft.core.utility.StringUtility;
  * 参数契约双件套：inputSchema 给 LLM 广播参数契约（递归推导:标量→类型;枚举→string+值;
  *   POJO→properties 按字段 @ToolVariable;集合→items;Map→object+additionalProperties;深度上限 2）,
  *   type 给 JsonUtility 解析 LLM 参数——
- *   扁平模式（原始多参） type=HashMap<String,Object>，LLM参数即键值对，parse 再按键名对应的变量把值转成声明类型；
+ *   扁平模式（原始多参；没有模型变量的工具也是扁平模式，inputSchema 是没有属性的空对象）
+ *   type=HashMap<String,Object>，LLM参数即键值对，parse 再按键名对应的变量把值转成声明类型；
  *   嵌套模式（复杂单参） type=载荷泛型Type（数组/POJO/带泛型Map/带泛型Collection/Set/List，
  *   原始 Map/Collection/Set/List 必须带泛型信息否则构建失败），LLM参数整体反序列化为载荷；
  *   参数名重复或不符合任意模式的,在构建期抛异常 fast-fail。
@@ -113,13 +114,13 @@ public class ToolInvoker {
      * <pre>
      * 代理兼容契约(与Spring AI同款方案,2026-11-26 核实生效机制):
      * - target 必须是Spring侧 @ToolModule Bean 原样传入(含CGLIB代理壳),扫描与调用分离:
-     *   扫描走目标类——方法注解(@ToolCommand/@ToolVariable)与参数名只存在于目标类,CGLIB覆写方法
-     *   不带注解、不带参数名元数据,归一化由 ToolScanner 经 getUserClass 完成(本处method即目标类方法);
+     *   扫描走目标类——方法注解(@ToolCommand/@ToolVariable)只存在于目标类,CGLIB覆写方法
+     *   不带注解,归一化由 scan 经 getUserClass 完成(本处method即目标类方法);
      *   调用走代理壳——CGLIB代理是目标类的子类,目标类method在代理实例上invoke合法且虚分派进拦截器,
      *   工具方法/所在类上的@Transactional等Spring增强照常生效;
      * - 禁止装配侧剥壳后传入target:那会静默绕过代理,事务无声失效(而扫描反而能过,极具迷惑性);
      * - 边界:仅支持CGLIB(proxyTargetClass=true,Spring Boot 2.x默认);JDK动态代理的实例不是目标类
-     *   子类,无法按目标类method调用,由 ToolScanner 的零方法fail-fast兜底报错。
+     *   子类,无法按目标类method调用,由 scan 的零方法fail-fast兜底报错。
      * </pre>
      */
     public static ToolInvoker valueOf(Object target, Method method) {
@@ -149,11 +150,10 @@ public class ToolInvoker {
             }
         }
 
-        // 模式判定:全部简单类型→扁平(HashMap);恰一复杂类型→嵌套(载荷泛型Type);其余 fail-fast
+        // 模式判定:全部简单类型(含没有模型变量)→扁平(HashMap);恰一复杂类型→嵌套(载荷泛型Type);其余 fail-fast
+        // 没有模型变量的工具不需要特判:LLM变量为空时自然落进扁平分支,inputSchema 推导出没有属性的空对象,
+        // 执行时只按类型注入上下文;漏标 @ToolVariable 的情况由上面的上下文注入类型校验拦下,不会走到这里
         ArrayList<ToolParameter> llmVariables = llmVariables(parameters);
-        if (llmVariables.isEmpty()) {
-            throw new IllegalStateException(StringUtility.format("工具{}无@ToolVariable参数,不符合扁平/嵌套模式,构建失败。", name));
-        }
         Type type;
         String argumentName;
         if (llmVariables.size() == 1 && !llmVariables.get(0).isSimple()) {

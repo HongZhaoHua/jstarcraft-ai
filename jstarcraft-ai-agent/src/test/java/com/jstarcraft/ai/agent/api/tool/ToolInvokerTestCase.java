@@ -29,7 +29,7 @@ import com.jstarcraft.ai.agent.api.tool.annotation.ToolVariable;
 import com.jstarcraft.core.common.conversion.json.JsonUtility;
 
 /**
- * {@link ToolInvoker} 单元测试(Schema 推导、参数绑定、缺席字面量归一、构建期校验与扫描)
+ * {@link ToolInvoker} 单元测试(Schema 推导、参数绑定、缺席字面量归一、构建期校验、没有模型变量的工具与扫描)
  *
  * @author Birdy
  *
@@ -161,31 +161,72 @@ public class ToolInvokerTestCase {
             }
 
         };
-        try {
-            ToolInvoker.valueOf(duplicate, duplicate.getClass().getDeclaredMethod("duplicateNames", String.class, String.class));
-            Assert.fail("参数重名时应构建期失败,而不是静默丢掉一个参数");
-        } catch (IllegalStateException exception) {
-            Assert.assertTrue("失败提示应点名重复的参数名:" + exception.getMessage(), exception.getMessage().contains("keyword"));
-        }
+        assertBuildFailure(duplicate, duplicate.getClass().getDeclaredMethod("duplicateNames", String.class, String.class), "参数重名时应构建期失败,而不是静默丢掉一个参数", "keyword");
 
-        // 缺参数名元数据:等价于未开 -parameters 的编译产物
+        // name 必填只管到编译期:写成空白串的得在构建期拦下,不回退 Java 参数名
+        Object blankParameter = new Object() {
+
+            @ToolCommand(description = "空名变量")
+            public String blankName(@ToolVariable(name = "", description = "内容") String message) {
+                return message;
+            }
+
+        };
+        assertBuildFailure(blankParameter, blankParameter.getClass().getDeclaredMethod("blankName", String.class), "name 为空时应构建期失败,而不是回退成 Java 参数名", "blankName");
+
+        // 载荷字段同理:不回退成 Java 字段名
+        class BlankPayload {
+
+            @ToolVariable(name = "", description = "内容")
+            public String message;
+
+        }
+        Object blankProperty = new Object() {
+
+            @ToolCommand(description = "空名字段")
+            public String blankField(@ToolVariable(name = "payload", description = "载荷") BlankPayload payload) {
+                return "ok";
+            }
+
+        };
+        assertBuildFailure(blankProperty, blankProperty.getClass().getDeclaredMethod("blankField", BlankPayload.class), "字段的 name 为空时应构建期失败,而不是回退成 Java 字段名", "字段message");
+    }
+
+    @Test
+    public void testUnnamedParameters() throws Exception {
+        // 字节码缺参数名元数据(等价于未开 -parameters 的编译产物):变量名只取 @ToolVariable 的 name,
+        // 上下文注入按类型解析,构建与调用都不受影响
         BytecodeClassLoader loader = new BytecodeClassLoader(ToolInvokerTestCase.class.getClassLoader());
         Class<?> clazz = loader.define(unnamedToolBytecode());
-        Object target = clazz.getDeclaredConstructor().newInstance();
-        Method implicit = clazz.getMethod("echo", String.class);
-        Assert.assertFalse("测试前提失效:字节码带参数名元数据", implicit.getParameters()[0].isNamePresent());
-        Assert.assertThat("测试前提失效:入参名未退化为 argN", implicit.getParameters()[0].getName(), CoreMatchers.equalTo("arg0"));
-        try {
-            ToolInvoker.valueOf(target, implicit);
-            Assert.fail("缺参数名元数据时应构建期失败,而不是静默生成 argN 入参");
-        } catch (IllegalStateException exception) {
-            Assert.assertTrue("失败提示应指明修法:" + exception.getMessage(), exception.getMessage().contains("-parameters") && exception.getMessage().contains("echo"));
-        }
+        Method method = clazz.getMethod("echo", String.class, AgentMemory.class);
+        Assert.assertFalse("测试前提失效:字节码带参数名元数据", method.getParameters()[0].isNamePresent());
+        ToolInvoker invoker = ToolInvoker.valueOf(clazz.getDeclaredConstructor().newInstance(), method);
+        Assert.assertTrue("变量未按显式名称进入 Schema:" + invoker.getInputSchema(), JsonUtility.string2Json(invoker.getInputSchema()).get("properties").has("message"));
+        Assert.assertThat("变量应按显式名称绑定,记忆应按类型注入", invoker.execute(createContext("9527"), "call_1", "{\"message\":\"你好\"}").getText(), CoreMatchers.equalTo("echo:你好:9527"));
+    }
 
-        // 显式命名是逃逸口:同一份缺参数名元数据的字节码仍可构建
-        ToolInvoker explicit = ToolInvoker.valueOf(target, clazz.getMethod("shout", String.class));
-        Assert.assertTrue("显式命名的入参未进 Schema:" + explicit.getInputSchema(), JsonUtility.string2Json(explicit.getInputSchema()).get("properties").has("message"));
-        Assert.assertThat(explicit.execute(createContext("1"), "call_1", "{\"message\":\"你好\"}").getText(), CoreMatchers.equalTo("你好"));
+    @Test
+    public void testNoVariable() throws Exception {
+        // 没有模型变量的工具:按扁平模式构建,inputSchema 是没有属性的空对象,执行时只注入上下文
+        Object module = new Object() {
+
+            @ToolCommand(description = "清点物品")
+            public String countThings(AgentMemory memory) {
+                return "count:" + memory.toPrompt();
+            }
+
+        };
+        Method method = module.getClass().getDeclaredMethod("countThings", AgentMemory.class);
+        ToolInvoker invoker = ToolInvoker.valueOf(module, method);
+        Assert.assertTrue("没有模型变量的工具应按扁平模式构建", HashMap.class == invoker.getType());
+        Assert.assertNull("没有模型变量的工具没有载荷参数名", invoker.getArgumentName());
+        Assert.assertThat("inputSchema 应是没有属性的空对象", JsonUtility.string2Json(invoker.getInputSchema()), CoreMatchers.equalTo(JsonUtility.string2Json("{\"type\":\"object\",\"properties\":{}}")));
+
+        AgentContext<AgentMemory> context = createContext("9527");
+        Assert.assertThat("空参数应能执行,记忆按类型注入", invoker.execute(context, "call_1", "{}").getText(), CoreMatchers.equalTo("count:9527"));
+        Assert.assertThat("模型没给参数文本时也应能执行", invoker.execute(context, "call_2", "").getText(), CoreMatchers.equalTo("count:9527"));
+        Assert.assertThat("模型多给的键不参与绑定", invoker.execute(context, "call_3", "{\"extra\":1}").getText(), CoreMatchers.equalTo("count:9527"));
+        Assert.assertThat("扫描应收集到没有模型变量的工具", ToolInvoker.scan(Collections.singletonList(module)).size(), CoreMatchers.equalTo(1));
     }
 
     @Test
@@ -211,7 +252,20 @@ public class ToolInvokerTestCase {
     }
 
     /**
-     * 生成缺参数名元数据(无 MethodParameters 属性)的工具类字节码,等价于未开 -parameters 的编译产物:echo 靠参数名、shout 显式命名
+     * 断言构建失败,且失败提示里点名了预期的内容
+     */
+    private static void assertBuildFailure(Object target, Method method, String expectation, String fragment) {
+        try {
+            ToolInvoker.valueOf(target, method);
+            Assert.fail(expectation);
+        } catch (IllegalStateException exception) {
+            Assert.assertTrue(expectation + ":" + exception.getMessage(), exception.getMessage().contains(fragment));
+        }
+    }
+
+    /**
+     * 生成缺参数名元数据(无 MethodParameters 属性)的工具类字节码,等价于未开 -parameters 的编译产物:
+     * 只含一个 echo(String, AgentMemory),与 MockToolModule.echo 同构(入参一个显式命名、一个靠类型注入)
      */
     private static byte[] unnamedToolBytecode() {
         ClassWriter writer = new ClassWriter(0);
@@ -223,29 +277,27 @@ public class ToolInvokerTestCase {
         constructor.visitInsn(Opcodes.RETURN);
         constructor.visitMaxs(1, 1);
         constructor.visitEnd();
-        unnamedCommand(writer, "echo", null);
-        unnamedCommand(writer, "shout", "message");
-        writer.visitEnd();
-        return writer.toByteArray();
-    }
-
-    /**
-     * 生成一个工具方法(参数标注 @ToolVariable;variableName 为 null 时不显式命名)
-     */
-    private static void unnamedCommand(ClassWriter writer, String methodName, String variableName) {
-        MethodVisitor method = writer.visitMethod(Opcodes.ACC_PUBLIC, methodName, "(Ljava/lang/String;)Ljava/lang/String;", null, null);
+        MethodVisitor method = writer.visitMethod(Opcodes.ACC_PUBLIC, "echo", "(Ljava/lang/String;Lcom/jstarcraft/ai/agent/api/AgentMemory;)Ljava/lang/String;", null, null);
         method.visitAnnotation(Type.getDescriptor(ToolCommand.class), true).visit("description", "回声");
         AnnotationVisitor variable = method.visitParameterAnnotation(0, Type.getDescriptor(ToolVariable.class), true);
+        variable.visit("name", "message");
         variable.visit("description", "内容");
-        if (variableName != null) {
-            variable.visit("name", variableName);
-        }
         variable.visitEnd();
+        // return "echo:" + message + ":" + memory.toPrompt();
         method.visitCode();
+        method.visitLdcInsn("echo:");
         method.visitVarInsn(Opcodes.ALOAD, 1);
+        method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;", false);
+        method.visitLdcInsn(":");
+        method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;", false);
+        method.visitVarInsn(Opcodes.ALOAD, 2);
+        method.visitMethodInsn(Opcodes.INVOKEINTERFACE, "com/jstarcraft/ai/agent/api/AgentMemory", "toPrompt", "()Ljava/lang/String;", true);
+        method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;", false);
         method.visitInsn(Opcodes.ARETURN);
-        method.visitMaxs(1, 2);
+        method.visitMaxs(2, 3);
         method.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
     }
 
 }

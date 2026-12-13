@@ -34,7 +34,7 @@
 - 行宽没有硬性限制，超过 120 列的行很常见（94 个文件里有）。
 - 源文件一律 UTF-8，不带 BOM。换行符没有统一，CRLF 和 LF 混用。
 - 字段访问：赋值时写 `this.`（`agent` 全部如此，构造器里全项目都如此）；简单 getter 直接 `return 字段;`，不加 `this.`（153 处里 151 处）。
-- Lombok 只在 `agent` 的 `api.message` 三个类上用（`@Getter`、`@ToString`、`@AllArgsConstructor`、`@NoArgsConstructor`），其他模块不依赖 Lombok。
+- Lombok 只在 `agent` 的 `api.message` 四个类上用（`@Getter`、`@ToString`、`@AllArgsConstructor`、`@NoArgsConstructor`），其他模块不依赖 Lombok。
 
 ## 3. 常用类型与工具
 
@@ -73,24 +73,24 @@
 - 外部依赖不用 mock 框架：旧模块连真实的服务，`agent` 用手写替身。
 - 替身能少则少。可复用的替身和数据样本写成顶层的 `Mock*` 类，每个模块不超过 4 个（`data` 4 个，`math`、`model` 各 1 个，`evaluate`、`environment` 没有）。只在用例里用一次的小实现直接写在那里：只有一个抽象方法的接口用 lambda，方法多的用匿名类，如 `DataSorterTestCase` 里的 `new DataSorter() {...}`。
 - 第三方框架的类型也手写替身。solon-ai 的 `ChatModel` 可以直接继承：构造器只要求 `apiUrl`、`model` 非空且能选到方言，覆写 `prompt(List<ChatMessage>)`、返回自己实现的 `ChatRequestDesc` 就能完全不联网。`ChatRequestDesc` 和 `ChatResponse` 是接口，没有默认方法，用不到的方法给空实现或抛 `UnsupportedOperationException`。写法见 `agent` 的 `MockChatModel`，请求和回复的替身是它的私有嵌套类。依据：solon-ai 4.1.1 的字节码（`javap`）和 `SolonAgentBrainTestCase` 的运行结果。
+- ai4j 的 `IChatService` 是只有四个方法的接口，直接实现：`chatCompletion(ChatCompletion)` 按脚本返回回复并录下请求，用不到的三个重载抛 `UnsupportedOperationException`。写法见 `agent` 的 `MockChatService`。ai4j 的请求体由各个服务自己序列化，要检查实际广播的内容，用 `new ObjectMapper()` 把录下的 `ChatCompletion` 序列化后再比对，`OpenAiChatService` 内部就是这么做的。依据：ai4j 2.8.1 的源码和字节码（`javap`）。
 - 测试方法上基本不写 javadoc（旧测试里只有 4 处），方法体内可以用 `//` 注释说明这一段在验证什么（181 个文件里 33 个有）。中间结果直接用 `System.out.println` 打印（`math`、`model` 的测试里有 69 处）。
 
 ## 6. 构建与提交
 
 - 用 Java 8 编译（`source` 和 `target` 都是 1.8），Maven 构建，在根目录执行 `mvn install`。
 - 版本统一是 1.0。模块间依赖在子 `pom.xml` 里显式写 `<version>1.0</version>`。新增第三方依赖，先在根 `pom.xml` 的 `dependencyManagement` 里登记版本。
-- `jstarcraft-ai-agent` 的编译器配置里有 `<parameters>true</parameters>`，不能去掉，原因见“注意事项”。
 - 根 `pom.xml` 有三处依赖排除，引入同类依赖时照做：`parquet-avro` 和 `deeplearning4j-core` 排除 fastutil，`hadoop-minicluster` 排除 `slf4j-log4j12`。
 - 工程用 Eclipse 加 m2e，每个模块带 `.project` 和 `.classpath`。
 - 分支和提交信息的约定在项目文件里找不到依据，暂不写。
 
 ## 7. 注意事项
 
-**1. `@ToolVariable` 不写 name 时，必须开 `-parameters` 编译**
-- 现象：编译产物里没有参数名元数据时，构建 `ToolInvoker` 抛 `IllegalStateException`，提示里带着 `-parameters`。
-- 原因：注解的 name 缺省取 Java 参数名，而参数名只有开了这个编译选项才会留在字节码里。
-- 正确做法：保持 `jstarcraft-ai-agent` 的编译配置不动。用别的编译器或构建工具时，显式写 name。
-- 依据：`ToolVariable` 和 `ToolParameter.of` 的注释，`ToolInvokerTestCase.testBuildFailure`。
+**1. `@ToolVariable` 必须写 name，写成空白在构建期失败**
+- 现象：`@ToolVariable` 不写 name 编译不过。写成空白串的，构建 `ToolInvoker` 时抛 `IllegalStateException`，提示里点名出问题的参数或字段。
+- 原因：name 是对模型广播的入参名，属于工具契约。取自 Java 参数名或字段名的话，重命名参数或字段，模型看到的 Schema 就跟着变；参数名还只有开了 `-parameters` 才留在字节码里，换一种编译器或构建工具，Schema 里就会出现 `arg0` 这样的名字。
+- 正确做法：标在参数上和标在载荷字段上，都显式写 name。编译配置不需要 `-parameters`。
+- 依据：`ToolVariable`、`ToolParameter.of`、`ToolParameter.ofField` 的注释，`ToolInvokerTestCase.testBuildFailure`、`testUnnamedParameters`。
 
 **2. 传给 `ToolInvoker` 的对象不要剥掉 Spring 代理**
 - 现象：剥了壳再传入，工具方法上的 `@Transactional` 不生效，而扫描照样成功。
@@ -114,9 +114,26 @@
 - 依据：`ToolInvoker.normalizeAbsentLiterals`，`ToolInvokerTestCase.testAbsentLiteral`。
 - 边界：只有这两个字面量算缺席，空白字符串不算。枚举入参留空或填了非法值时工具调用直接失败，不要为它另加“空白视同缺席”的处理。依据：agent 的 `MODULE.md` 第 4 节第 13 条。
 
+**6. 发给 ai4j 的消息文本不能是 null**
+- 现象：用 `ChatMessage.withAssistant(null, 工具调用)`、`withTool(null, 调用标识)`、`withSystem(null)`、`withUser(null)` 构造的消息，序列化请求时抛 `JsonMappingException`，提示 `Invalid content state`。
+- 原因：`Content` 的 `text` 为 null 且没有多模态内容时，`@JsonValue` 标注的 `toJson()` 没有值可返回。
+- 正确做法：文本先兜成空串再构造。只带工具调用的助手回复文本就是 null，要到回放它的下一轮请求才出错，容易漏掉。
+- 依据：ai4j 2.8.1 `Content.java` 第 41 到 47 行；2026-12-11 在 Jackson 2.13.3 上实测。设计上的取舍见 agent 的 `MODULE.md` 第 4 节第 15 条。
+
+**7. 验证 ai4j 的序列化行为，要用本模块实际解析到的 Jackson 版本**
+- 现象：ai4j 2.8.1 的 pom 声明 Jackson 2.16.0，本模块解析出来的却是 2.13.3。
+- 原因：`jstarcraft-core-common` 带入 2.13.3，与 ai4j 的依赖深度相同，`jstarcraft-ai-agent` 的 pom 里 `jstarcraft-core-common` 写在前面，Maven 取先声明的那一个。
+- 正确做法：验证 ai4j 的请求体格式、注解是否生效时，在本模块的类路径上实测，不以 ai4j 的声明版本为准。
+- 依据：`mvn dependency:tree -Dverbose=true` 的输出里，ai4j 的 2.16.0 标着 `omitted for conflict with 2.13.3`（2026-12-11）。
+
+**8. 交给 ai4j 的对象可能被三种 JSON 库序列化**
+- 现象：同一个对象，`OpenAiChatService` 等用 Jackson 序列化，`OllamaAiChatService` 用 fastjson2，`DashScopeChatService` 交给 SDK 的 Gson。只按 Jackson 的习惯写，在后两者手里会变形：fastjson2 不认不带 `get` 前缀的 `@JsonAnyGetter`，还把 transient 字段和与它同名的 getter 一起忽略；fastjson2 和 Gson 都不认识 Jackson 的节点类型，会把节点当成普通对象输出。
+- 正确做法：要跨服务生效的数据，值用普通集合，不用 `JsonNode`；any-getter 的方法名带 `get` 前缀，并且不与任何 transient 字段同名。
+- 依据：ai4j 2.8.1 的源码（`OpenAiChatService`、`OllamaAiChatService`、`DashScopeChatService`）和 dashscope-sdk-java 2.19.0 的字节码（`JsonUtils` 基于 Gson）；2026-12-11 在 fastjson2 2.0.43、Gson 2.8.9 上实测。写法见 `Ai4jAgentBrain.SchemaParameter`，用例是 `Ai4jAgentBrainTestCase.testToolSchema`。设计上的取舍见 agent 的 `MODULE.md` 第 4 节第 14 条。
+
 ## 8. 本项目接受的写法
 
-<!-- 放什么：扫描坏味道时需要排除的项目特有情形。每条写明为什么接受。 -->
+- **为了挂序列化行为而继承第三方的数据类。** `Ai4jAgentBrain.SchemaParameter` 继承 ai4j 的 `Tool.Function.Parameter`，`SchemaProperty` 继承 `Tool.Function.Property`。ai4j 的字段类型是具体类，不继承就放不进去。继承来的 `equals`、`hashCode`、`enforceStrictSchema()` 用不到，代码也不依赖它们。不算被拒绝的遗赠，也不算纯数据类。依据：agent 的 `MODULE.md` 第 4 节第 14 条。
 
 ## 9. 现状偏差
 
@@ -134,4 +151,4 @@
 10. **异常**：旧模块大量抛出不带说明的异常，`math` 48 处，`model` 36 处，`data` 20 处。规范是带中文说明。
 11. **日志**：旧模块的 logger 有静态和实例两种声明，获取方式有 `类.class` 和 `getClass()` 两种，多数调用前不判断级别。规范是 `agent` 的写法。
 12. **断言**：旧模块的断言基本不带说明。规范是带说明。
-13. **注释与代码不符**：`agent` 主代码的注释里有一批过时的提法，包括 `select_skill`（实际是 `activate_skill`）、`load_skill`、`SkillTalent`、`SkillConfiguration`、`ToolScanner`、`AgentConfigurer`、`AgentData`、`WindowMessageData`。改到这些注释时顺手更正，不要照着它们理解代码。
+13. **注释与代码不符**：`agent` 主代码的注释里有一批过时的提法，包括 `select_skill`（实际是 `activate_skill`）、`load_skill`、`SkillTalent`、`SkillConfiguration`、`AgentConfigurer`、`AgentData`、`WindowMessageData`。改到这些注释时顺手更正，不要照着它们理解代码。

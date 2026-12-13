@@ -25,7 +25,7 @@ public class ToolParameter {
     /** 参数位(方法参数;字段侧恒 -1) */
     private final int index;
 
-    /** 参数或字段名 */
+    /** 变量名(LLM 变量取 @ToolVariable 的 name;上下文注入参数取 Java 参数名,仅作索引) */
     private final String name;
 
     /** 泛型类型(标量/POJO=Class;集合/Map=参数化类型,元素/值可解析) */
@@ -42,20 +42,17 @@ public class ToolParameter {
     }
 
     /**
-     * 方法参数入口(内部读参数级 @ToolVariable:有→LLM 变量,无→上下文注入;未显式指定 name 且编译产物缺参数名元数据时
-     * fail-fast)
+     * 方法参数入口(内部读参数级 @ToolVariable:有→LLM 变量,变量名只取注解的 name;无→上下文注入,不按名取值,
+     * Java 参数名仅作索引——编译产物缺参数名元数据时退化为 argN,同样唯一,不影响绑定)
      */
     public static ToolParameter of(int index, Parameter parameter, Type type) {
         ToolVariable variable = AnnotationUtils.findAnnotation(parameter, ToolVariable.class);
-        String name = explicitName(variable);
-        if (name == null) {
-            if (variable != null && !parameter.isNamePresent()) {
-                Executable method = parameter.getDeclaringExecutable();
-                throw new IllegalStateException(StringUtility.format("方法{}.{}的第{}个参数标注了@ToolVariable但未显式指定name,且编译产物缺少参数名元数据(入参名退化为{}):请开启-parameters编译选项(Eclipse为“Store information about method parameters”),或显式指定@ToolVariable的name。", method.getDeclaringClass().getSimpleName(), method.getName(), index + 1, parameter.getName()));
-            }
-            name = parameter.getName();
+        if (variable == null) {
+            return new ToolParameter(index, parameter.getName(), type, null);
         }
-        return new ToolParameter(index, name, type, variable);
+        Executable method = parameter.getDeclaringExecutable();
+        String origin = StringUtility.format("方法{}.{}的第{}个参数", method.getDeclaringClass().getSimpleName(), method.getName(), index + 1);
+        return new ToolParameter(index, requireName(variable, origin), type, variable);
     }
 
     /**
@@ -63,15 +60,20 @@ public class ToolParameter {
      */
     public static ToolParameter ofField(Field field) {
         ToolVariable variable = field.getAnnotation(ToolVariable.class);
-        String name = explicitName(variable);
-        return new ToolParameter(-1, name == null ? field.getName() : name, field.getGenericType(), variable);
+        String origin = StringUtility.format("类{}的字段{}", field.getDeclaringClass().getSimpleName(), field.getName());
+        return new ToolParameter(-1, requireName(variable, origin), field.getGenericType(), variable);
     }
 
     /**
-     * @ToolVariable 显式指定的变量名(未标注或未指定时为 null)
+     * 取 @ToolVariable 的变量名(name 必填;注解元素必填只管到编译期,写成空白或字节码里缺这个元素时在构建期失败,
+     * 不回退 Java 参数名/字段名。origin 说明标注所在的方法参数或字段,只用于失败提示)
      */
-    private static String explicitName(ToolVariable variable) {
-        return variable != null && !StringUtility.isBlank(variable.name()) ? variable.name() : null;
+    private static String requireName(ToolVariable variable, String origin) {
+        String name = variable.name();
+        if (StringUtility.isBlank(name)) {
+            throw new IllegalStateException(StringUtility.format("{}标注了@ToolVariable但未指定name,构建失败。", origin));
+        }
+        return name;
     }
 
     public int getIndex() {

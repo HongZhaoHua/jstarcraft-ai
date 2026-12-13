@@ -12,7 +12,9 @@ import org.slf4j.LoggerFactory;
 
 import com.jstarcraft.ai.agent.api.message.LlmMessage;
 import com.jstarcraft.ai.agent.api.message.LlmToolCall;
+import com.jstarcraft.ai.agent.api.message.LlmUsage;
 import com.jstarcraft.ai.agent.api.tool.ToolInvoker;
+import com.jstarcraft.core.utility.KeyValue;
 import com.jstarcraft.core.utility.StringUtility;
 
 /**
@@ -35,28 +37,28 @@ public abstract class AbstractAgentBrain implements AgentBrain {
     private final int rounds;
 
     /** 思考过程监听器列表 */
-    private final CopyOnWriteArrayList<AgentBrainListener> listeners = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<AgentListener> listeners = new CopyOnWriteArrayList<>();
 
     protected AbstractAgentBrain(int rounds) {
         this.rounds = rounds;
     }
 
     @Override
-    public void addListener(AgentBrainListener listener) {
+    public void addListener(AgentListener listener) {
         if (listener != null) {
             this.listeners.addIfAbsent(listener);
         }
     }
 
     @Override
-    public void removeListener(AgentBrainListener listener) {
+    public void removeListener(AgentListener listener) {
         if (listener != null) {
             this.listeners.remove(listener);
         }
     }
 
-    private void notifyListeners(Consumer<AgentBrainListener> callback) {
-        for (AgentBrainListener listener : this.listeners) {
+    private void notifyListeners(Consumer<AgentListener> callback) {
+        for (AgentListener listener : this.listeners) {
             try {
                 callback.accept(listener);
             } catch (Throwable throwable) {
@@ -69,8 +71,12 @@ public abstract class AbstractAgentBrain implements AgentBrain {
 
     /**
      * 推理阶段:单次模型调用(由具体框架适配子类实现)
+     *
+     * @param messages 本轮送入模型的完整消息列表(含系统消息)
+     * @param tools    本轮广播给模型的工具
+     * @return 助手消息与本次调用用量组成的键值对(用量在服务方没有返回时为 null)
      */
-    protected abstract LlmMessage reason(List<LlmMessage> messages, Collection<ToolInvoker> tools);
+    protected abstract KeyValue<LlmMessage, LlmUsage> reason(List<LlmMessage> messages, Collection<ToolInvoker> tools);
 
     /**
      * 行动阶段:先全量校验所有工具存在性,全部合法后再逐一执行
@@ -112,14 +118,16 @@ public abstract class AbstractAgentBrain implements AgentBrain {
         for (int round = 0; round < rounds; round++) {
             int current = round + 1;
             try {
-                LlmMessage reason = reason(working, context.getTools().values());
-                this.notifyListeners(listener -> listener.onReason(current, context, working, reason));
-                ArrayList<LlmToolCall> calls = reason.getToolCalls();
+                // 用量原样交给监听器,大脑不累加:审计方自己按轮记录或汇总,服务方没返回用量时收到的是 null
+                KeyValue<LlmMessage, LlmUsage> response = reason(working, context.getTools().values());
+                LlmMessage reply = response.getKey();
+                this.notifyListeners(listener -> listener.onReason(current, context, working, reply, response.getValue()));
+                ArrayList<LlmToolCall> calls = reply.getToolCalls();
                 if (calls == null || calls.isEmpty()) {
-                    this.notifyListeners(listener -> listener.onEnd(current, context, reason));
-                    return reason;
+                    this.notifyListeners(listener -> listener.onEnd(current, context, reply));
+                    return reply;
                 }
-                working.add(reason);
+                working.add(reply);
                 List<LlmMessage> actions = action(context, calls);
                 this.notifyListeners(listener -> listener.onAction(current, context, calls, actions));
                 working.addAll(actions);

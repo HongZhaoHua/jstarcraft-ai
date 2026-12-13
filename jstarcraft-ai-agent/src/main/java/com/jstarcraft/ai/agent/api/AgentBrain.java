@@ -5,11 +5,11 @@ import java.util.List;
 import com.jstarcraft.ai.agent.api.message.LlmMessage;
 
 /**
- * 智能体大脑(模型推理防腐契约,框架无关;当前实现:solon-ai)
+ * 智能体大脑(模型推理防腐契约,框架无关;当前实现:solon-ai、ai4j)
  *
  * <pre>
  * think = 完整思考过程:内置工具调用循环(ReAct),直至产出最终回复;超过轮次限制抛 AgentBrainException。
- * 工具执行与系统消息构建依赖 AgentContext:每轮重建工具集与系统消息(select_skill 可能切换技能);
+ * 工具执行与系统消息构建依赖 AgentContext:每轮重建工具集与系统消息(activate_skill 可能切换技能);
  * 未命中白名单的工具按"非法调用"转信文交 LLM 自我纠正,不中断循环。
  * </pre>
  *
@@ -35,11 +35,11 @@ public interface AgentBrain {
     /**
      * 注册思考过程监听器
      */
-    void addListener(AgentBrainListener listener);
+    void addListener(AgentListener listener);
 
     /**
      * 注销思考过程监听器
      */
-    void removeListener(AgentBrainListener listener);
+    void removeListener(AgentListener listener);
 
 }

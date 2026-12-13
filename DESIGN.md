@@ -16,7 +16,7 @@
 - **抽象类只承担三类事。** 类名以 `Abstract` 开头（共 8 个），用来放公共的受保护字段（`AbstractModule`、`AbstractConverter`）、模板方法（`AbstractEvaluator`、`AbstractAgentBrain`）或公共辅助方法（`AbstractCorrelation`）。模板方法写成 final 的，子类只填变化点：`AbstractEvaluator.evaluate` 固定调用 `count` 和 `measure`，新指标只实现这两个方法；`AbstractAgentBrain.think` 驱动循环，子类只实现 `reason`。
 - **并发交给环境层。** 数学结构不自己建线程（`math`、`model` 的主代码里没有 `new Thread`，也没有 `ExecutorService`）。运算方法带一个 `MathCalculator` 参数，串行就在当前线程循环，并行就经 `EnvironmentContext` 的 `doStructureByAny`、`doAlgorithmByAny` 分发到各个线程。线程池、缓存和 CPU、GPU、纯 Java 的差别都只在 `environment` 模块里。
 - **可替换的组件用接口加手工装配。** `model` 的损失函数、优化器、学习器、归一化器、调度、步长、停止条件、激活函数、参数工厂都是接口，由构造器和配置器（`GraphConfigurator`、`ParameterConfigurator`）组装。旧五个模块的主代码不依赖 Spring。全项目只有 `agent` 的 `ToolInvoker`、`ToolParameter` 用到 `spring-core` 的两个工具类。
-- **大模型框架关在适配层后面。** `agent` 的 `api` 包只认自己的 `AgentBrain`、`LlmMessage`、`ToolInvoker`。solon-ai 只出现在 `solon` 包的 `SolonAgentBrain` 里。
+- **大模型框架关在适配层后面。** `agent` 的 `api` 包只认自己的 `AgentBrain`、`LlmMessage`、`ToolInvoker`。solon-ai 只出现在 `solon` 包的 `SolonAgentBrain` 里，ai4j 只出现在 `ai4j` 包的 `Ai4jAgentBrain` 里。
 
 ## 3. 接口与数据契约
 
@@ -46,11 +46,11 @@
 ## 6. 外部系统对接
 
 - 一个外部系统只出现在一个实现类里：
-  - 大模型：`SolonAgentBrain`。`ChatModel` 由使用方装配后经构造器传入。
+  - 大模型：`SolonAgentBrain`、`Ai4jAgentBrain`，一个框架一个适配类。前者的 `ChatModel`、后者的 `IChatService` 与模型名由使用方装配后经构造器传入。
   - Redis：`RedisQualityAttribute`、`RedisQuantityAttribute`，基于 redisson。
   - Parquet 和 Hadoop：`ParquetConverter`。
   - Hibernate：`QueryConverter`。
-- 在边界上把异常包装后重抛。`ModemAccessor` 捕获后记错误日志，再抛 `RuntimeException`；`SolonAgentBrain` 记日志后包成 `RuntimeException`。
+- 在边界上把异常包装后重抛。`ModemAccessor` 捕获后记错误日志，再抛 `RuntimeException`；`SolonAgentBrain`、`Ai4jAgentBrain` 记日志后包成 `RuntimeException`。
 - 按类路径探测能力只用在环境选择上。`EnvironmentFactory.getContext()` 用 `Class.forName` 探测 ND4J 的 CPU、GPU 实现，都没有就用纯 Java 的上下文。
 - 超时和重试没有统一的约定。`agent` 的思考循环只有轮次上限，没有超时。
 
@@ -60,7 +60,7 @@
 - 新实现和参考实现对拍。`math` 和 `model` 有 57 个测试类通过 `getOldFunction`、`getNewFunction` 两个方法，把本项目的结果和 DL4J 等参考实现逐项比较。
 - 不用 mock 框架，测试里没有 Mockito。外部依赖分两种处理：
   - 旧模块用真实的服务：Redis 连 `127.0.0.1:6379`，数据库用 H2。
-  - `agent` 用手写的替身，测试不访问网络：`MockChatModel` 继承 solon-ai 的 `ChatModel`，按脚本返回模型回复并录下每次请求；`MockToolModule` 提供各个模式的工具。记忆、技能、按脚本回复的大脑各自只用在一个用例类里，就地用 lambda 或匿名类实现。
+  - `agent` 用手写的替身，测试不访问网络：`MockChatModel` 继承 solon-ai 的 `ChatModel`，按脚本返回模型回复并录下每次请求；`MockChatService` 实现 ai4j 的 `IChatService`，同样按脚本回复并录下每次请求；`MockToolModule` 提供各个模式的工具。记忆、技能、按脚本回复的大脑各自只用在一个用例类里，就地用 lambda 或匿名类实现。
 - 随机性要固定。测试开头调用 `RandomUtility.setSeed(...)` 设定种子，多数用 `0L`。需要环境线程的用例整体放进 `EnvironmentFactory.getContext().doTask(...)`，再 `get()`。
 
 ## 8. 设计原则与取舍
@@ -68,7 +68,7 @@
 - **环境和结构分开。** 一套数据结构的算法只写一遍，串行、并行、CPU、GPU 的差别全部收在 `environment` 模块。代价是每个运算方法多一个 `MathCalculator` 参数（主代码 62 处）。
 - **持久化不侵入类型体系。** 用注解声明要保存的字段，再配一个独立的编解码器。类不需要为了保存去实现接口或改继承关系，状态复杂的类用 `ModemCycle` 的两个钩子补齐。
 - **流程骨架放在抽象类的 final 方法里。** 子类只填变化点，调用方看到的是一个稳定的入口。`AbstractEvaluator`、`AbstractAgentBrain`、`AbstractConverter` 都是这样。
-- **外部系统只碰一个实现类。** 换后端、换框架时，接口和调用方不用动。
+- **外部系统只碰一个实现类。** 换后端、换框架时，接口和调用方不用动。`agent` 接入第二个框架 ai4j 时只新增了 `Ai4jAgentBrain`，`api` 包的代码没有改动。
 - **`agent` 的取舍**（工具由思考循环执行、行动前先全量校验、扫描走目标类而调用走代理壳等 10 条）单独记录在它的 `MODULE.md` 第 4 节。
 
 ## 9. 注意事项
