@@ -1,6 +1,6 @@
 # jstarcraft-ai-math（PROJECT.md）
 
-> 动这个模块之前阅读。只写长期稳定的内容：模块的定位、结构、依赖。类的职责放各个包的 MODULE.md，未处置的问题放 ISSUES.md。
+> 动这个项目之前阅读。只写长期稳定的内容：项目的定位、结构、依赖。类的职责放各模块的 MODULE.md，未处置的问题放各模块的 ISSUES.md。
 
 ## 1. 定位
 
@@ -36,11 +36,11 @@
 外部库（编译范围）：
 
 - commons-math3 3.6.1。
-- `nd4j-api` 1.0.0-beta3：`MathScalar`、`Nd4jCache` 和三个 `Nd4j*` 结构使用。它经 jstarcraft-ai-environment 传递带入，本模块的 pom 没有直接声明。
+- `nd4j-api` 1.0.0-beta3：`MathScalar`、`Nd4jCache` 和三个 `Nd4j*` 结构使用。它经 jstarcraft-ai-environment 传递带入，本项目的 pom 没有直接声明。
 - guava 28.1-jre：只有 `SparseMatrix` 使用，pom 的注释写着“准备替代”。
 
 ## 4. 构建与运行
 
-Java 8，Maven 构建，在根目录或本模块目录执行 `mvn install`；单独构建本模块时，data 和 environment 要先安装到本地仓库。
+Java 8，Maven 构建，在根目录或本项目目录执行 `mvn install`；单独构建本项目时，data 和 environment 要先安装到本地仓库。
 
 测试是 JUnit 4，按包放测试类，部分包另有 Suite：`StructureTestSuite`（汇总矩阵、向量、张量、表单的测试）、`CorrelationTestSuite`（汇总距离与相似度）、`KernelTrickTestSuite`、`LshTestSuite`、`ProbabilityTestSuite`。测试范围引入了 `nd4j-native-platform`，ND4J 结构的测试需要它。

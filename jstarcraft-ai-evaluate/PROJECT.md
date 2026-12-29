@@ -1,6 +1,6 @@
 # jstarcraft-ai-evaluate（PROJECT.md）
 
-> 动这个模块之前阅读。只写长期稳定的内容：模块的定位、结构、依赖。类的职责放各个包的 MODULE.md，未处置的问题放 ISSUES.md。
+> 动这个项目之前阅读。只写长期稳定的内容：项目的定位、结构、依赖。类的职责放各模块的 MODULE.md，未处置的问题放各模块的 ISSUES.md。
 
 ## 1. 定位
 
@@ -22,6 +22,6 @@
 
 ## 4. 构建与运行
 
-Java 8，Maven 构建，在根目录或本模块目录执行 `mvn install`；单独构建本模块时，math 要先安装到本地仓库。
+Java 8，Maven 构建，在根目录或本项目目录执行 `mvn install`；单独构建本项目时，math 要先安装到本地仓库。
 
 测试是 JUnit 4，每个指标一个 `*EvaluatorTestCase`。汇总入口 `EvaluatorTestSuite` 收了其中十个，不含 `NoveltyEvaluatorTestCase`。

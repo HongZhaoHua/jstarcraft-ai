@@ -1,6 +1,6 @@
 # jstarcraft-ai-model（PROJECT.md）
 
-> 动这个模块之前阅读。只写长期稳定的内容：模块的定位、结构、依赖。类的职责放各个包的 MODULE.md，未处置的问题放 ISSUES.md。
+> 动这个项目之前阅读。只写长期稳定的内容：项目的定位、结构、依赖。类的职责放各模块的 MODULE.md，未处置的问题放各模块的 ISSUES.md。
 
 ## 1. 定位
 
@@ -41,11 +41,11 @@
 
 - `nd4j-api` 1.0.0-beta3：`Nd4jVertex` 和部分激活函数、损失函数、参数工厂使用。
 - commons-math3 3.6.1：激活函数、损失函数、学习器、归一化器等广泛使用。
-- `deeplearning4j-core` 1.0.0-beta3：主代码没有 import，但测试用到它。13 个测试类拿 DL4J 的实现做参考，和本模块的结果对拍，例如 `GraphTestCase` 用 DL4J 的 `ComputationGraph` 对比本模块的 `Graph`。不少类的注释写着“参考 Deeplearning4j 团队”，实现是本模块自己的代码。
+- `deeplearning4j-core` 1.0.0-beta3：主代码没有 import，但测试用到它。13 个测试类拿 DL4J 的实现做参考，和本项目的结果对拍，例如 `GraphTestCase` 用 DL4J 的 `ComputationGraph` 对比本项目的 `Graph`。不少类的注释写着“参考 Deeplearning4j 团队”，实现是本项目自己的代码。
 - `tribuo-all` 4.0.1：pom 声明了，主代码和测试都没有 import。
 
 ## 4. 构建与运行
 
-Java 8，Maven 构建，在根目录或本模块目录执行 `mvn install`；单独构建本模块时，evaluate 及其上游要先安装到本地仓库。
+Java 8，Maven 构建，在根目录或本项目目录执行 `mvn install`；单独构建本项目时，evaluate 及其上游要先安装到本地仓库。
 
 测试是 JUnit 4，覆盖 `neuralnetwork` 下的 activation、layer、learn、loss、vertex 和 `supervised`，没有组织 Suite。

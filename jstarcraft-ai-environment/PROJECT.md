@@ -1,6 +1,6 @@
 # jstarcraft-ai-environment（PROJECT.md）
 
-> 动这个模块之前阅读。只写长期稳定的内容：模块的定位、结构、依赖。类的职责放各个包的 MODULE.md，未处置的问题放 ISSUES.md。
+> 动这个项目之前阅读。只写长期稳定的内容：项目的定位、结构、依赖。类的职责放各模块的 MODULE.md，未处置的问题放各模块的 ISSUES.md。
 
 ## 1. 定位
 
@@ -17,14 +17,14 @@
 
 ## 3. 依赖
 
-项目内：不依赖其他 jstarcraft-ai 模块。被 jstarcraft-ai-math 直接依赖，evaluate 和 model 经 math 间接依赖。
+项目内：不依赖其他 jstarcraft-ai 子项目。被 jstarcraft-ai-math 直接依赖，evaluate 和 model 经 math 间接依赖。
 
 外部库（编译范围）：`jstarcraft-core-codec` 1.0，并由它带入 `jstarcraft-core-common`；`nd4j-api` 1.0.0-beta3，并由它带入 commons-math3 3.6.1。
 
-ND4J 的具体后端不是本模块的编译依赖。本仓库只在测试范围引入了 CPU 后端 `nd4j-native-platform`；使用方按 README 的说明自己添加 CPU 或 GPU 后端。
+ND4J 的具体后端不是本项目的编译依赖。本仓库只在测试范围引入了 CPU 后端 `nd4j-native-platform`；使用方按 README 的说明自己添加 CPU 或 GPU 后端。
 
 ## 4. 构建与运行
 
-Java 8，Maven 构建，在根目录或本模块目录执行 `mvn install`。
+Java 8，Maven 构建，在根目录或本项目目录执行 `mvn install`。
 
 测试只有 `EnvironmentContextTestCase` 一个，依次在 CPU、GPU、JAVA 三个上下文里提交任务。测试范围引入的 `nd4j-native-platform` 提供 CPU 后端。
