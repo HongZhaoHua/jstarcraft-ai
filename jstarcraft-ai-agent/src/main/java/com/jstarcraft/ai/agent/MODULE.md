@@ -1,16 +1,16 @@
 # com.jstarcraft.ai.agent 契约（MODULE.md）
 
-> 动这个包之前阅读。只写长期稳定的内容：核心接口、核心类的职责与关系，仍然生效的设计决策。未处置的问题放同目录的 ISSUES.md。
+> 动这个模块之前阅读。只写长期稳定的内容：核心接口、核心类的职责与关系，仍然生效的设计决策。未处置的问题放同目录的 ISSUES.md。
 
 ## 1. 定位与边界
 
-本包连同子包 `api`、`api.message`、`api.tool`、`solon`、`ai4j`，负责驱动一次完整的智能体思考：把模型、对话历史、技能、记忆和工具组织成 ReAct 循环，直到产出最终回复。
+本模块由包 `com.jstarcraft.ai.agent` 及其子包 `api`、`api.message`、`api.tool`、`solon`、`ai4j` 组成，负责驱动一次完整的智能体思考：把模型、对话历史、技能、记忆和工具组织成 ReAct 循环，直到产出最终回复。
 
 它不负责的事：
 
 - 对话历史的持久化。`LlmMessage` 是瞬态的协议形态。
 - 大模型客户端的装配。solon-ai 的 `ChatModel` 传给 `SolonAgentBrain`，ai4j 的 `IChatService` 和模型名传给 `Ai4jAgentBrain`，都由使用方构建。
-- 业务工具的实现。使用方在自己的模块里写 `@ToolCommand` 方法，本包只负责扫描和调用。
+- 业务工具的实现。使用方在自己的模块里写 `@ToolCommand` 方法，本模块只负责扫描和调用。
 - 记忆的存储。业务方实现 `AgentMemory`。
 
 ## 2. 核心接口与核心类
@@ -94,7 +94,7 @@
 - 职责：
   - `@ToolCommand` 标在方法上。name 缺省取方法名，description 必填。`ToolInvoker.scan` 靠它识别工具。
   - `@ToolVariable` 标在参数上，表示模型要填的变量；标在字段上，表示嵌套载荷的一个属性。name 必填，是对模型广播的入参名；required 缺省 false。
-  - `@ToolModule` 标在类上，只是标记，本包的主代码不读取它。
+  - `@ToolModule` 标在类上，只是标记，本模块的主代码不读取它。
 
 ### 消息
 
@@ -108,7 +108,7 @@
 - `LlmContentBlock`：消息里的非文本内容，类型是 Text、Image、Video、Audio 之一，`content` 是地址或文本。
 
 **LlmUsage**
-- 角色：一次模型调用的用量，与框架无关的值对象，放在本包但不是消息。
+- 角色：一次模型调用的用量，与框架无关的值对象，放在消息包 `api.message` 里，但不是消息。
 - 职责：只承载四个计数，只能经静态工厂 `of(totalTokens, outputTokens, inputTokens, cacheHitTokens)` 创建，构造器私有。
   - `getTotalTokens()`：全部 token，本次调用消耗的 token 总数。
   - `getOutputTokens()`：输出 token，模型生成的部分。
@@ -139,7 +139,7 @@
 
 **1. 工具由思考循环执行，solon 只做单次推理**
 - 决定：`SolonAgentBrain` 关闭 solon 的自动工具调用，工具的执行统一走 `AbstractAgentBrain.action` 和 `ToolInvoker.execute`。
-- 理由：思考循环属于框架无关的契约，不能交给某个具体框架执行；工具调用还需要本包的参数绑定和上下文注入。
+- 理由：思考循环属于框架无关的契约，不能交给某个具体框架执行；工具调用还需要本模块的参数绑定和上下文注入。
 - ai4j 同理：`Ai4jAgentBrain` 打开 `ChatCompletion` 的 `passThroughToolCalls`，ai4j 收到工具调用后只回传、不执行。ai4j 2.8.1 的 12 个对话服务实现都读取这个开关（2026-12-11 核对源码）。
 
 **2. 行动前先全量校验，再逐个执行**
